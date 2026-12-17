@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket sonar</title>
+<meta name="claude:search" content="A phone-based acoustic sonar motion detector. The phone speaker plays a near-ultrasonic tone and the microphone listens for Doppler shifts, showing a live waterfall, motion strength, direction toward or away, and an event log. Works like a small Doppler radar or ultrasonic motion sensor.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm instrument, a field tool you trust at a glance
+   IDEA: a submarine sonar console, the phone as the transducer
+   PICTURE: a live Doppler waterfall, away on the left, toward on the right
+   COLOUR and TYPE: deep sea teal ground, pale aqua ink, coral for motion; Sora + Inter
+   LAYOUT: title and status, waterfall, readouts, controls, log, notes; one column on phones */
+:root{color-scheme:light dark;--bg:light-dark(#e6f2f1,#04211f);--panel:light-dark(#ffffff,#073330);--ink:light-dark(#05302c,#d6f5ef);--mute:light-dark(#4a6f6b,#86b7af);--line:light-dark(#c3dcd8,#0f4a45);--acc:#ff6b4a;--ok:light-dark(#0b8a78,#3fe0c5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:980px;margin:0 auto;padding:clamp(16px,4vw,40px) max(4vw,14px)}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font:700 clamp(30px,6vw,44px)/1.05 Sora,sans-serif;margin:0;text-wrap:balance}
+h2{font:600 20px/1.2 Sora,sans-serif;margin:0 0 10px}
+.pill{font-weight:600;padding:8px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.pill.on{color:var(--ok)}.pill.hot{background:var(--acc);color:#fff;border-color:var(--acc)}
+.scope{position:relative;height:clamp(260px,52vh,440px);border-radius:18px;overflow:hidden;background:#021614;border:1px solid var(--line)}
+.scope canvas{position:absolute;inset:0;width:100%;height:100%}
+.ax{position:absolute;bottom:8px;font-size:13px;color:#9fd9cf;background:#021614cc;padding:2px 8px;border-radius:6px}
+.ax.l{left:8px}.ax.r{right:8px}.ax.c{left:50%;transform:translateX(-50%)}
+.big{position:absolute;top:12px;left:0;right:0;text-align:center;font:700 clamp(22px,5vw,34px) Sora,sans-serif;color:#d6f5ef;text-shadow:0 2px 8px #000a;pointer-events:none}
+.big.hot{color:var(--acc)}
+.dir{position:relative;height:14px;border-radius:7px;background:var(--panel);border:1px solid var(--line);margin:12px 0 4px;overflow:hidden}
+.dir i{position:absolute;top:0;bottom:0;left:50%;width:0;background:var(--acc);transition:all .12s}
+.dir::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.stat b{display:block;font:700 clamp(20px,4.5vw,28px)/1.1 Sora,sans-serif;white-space:nowrap}
+.stat span{font-size:13px;color:var(--mute)}
+.ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;grid-column:1/-1}
+button{font:600 16px Inter,sans-serif;min-height:48px;padding:0 20px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.go{background:var(--ok);color:#022;border-color:transparent;flex:1 1 160px}
+button.stop{background:var(--acc);color:#fff}
+button:disabled{opacity:.5}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+label.chk{flex-direction:row;align-items:center;gap:10px;min-height:44px}
+input[type=range]{width:100%;height:44px;accent-color:var(--ok)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--ok)}
+select{font:16px Inter,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+.msg{grid-column:1/-1;font-size:14px;color:var(--mute);min-height:1.5em}
+.msg.err{color:var(--acc);font-weight:600}
+section{margin-top:22px}
+ol.log{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+ol.log li{display:grid;grid-template-columns:5.5em 1fr auto;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line)}
+ol.log time{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
+ol.log .t{color:var(--acc);font-weight:600}
+.empty{color:var(--mute);padding:10px 2px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px}
+summary{font-weight:600;cursor:pointer;min-height:28px}
+details p,details li{max-width:68ch}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.ctl{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.dir i{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>Pocket sonar</h1><div id="pill" class="pill">Idle</div></header>
+
+<div class="scope" id="scope"><canvas id="wf"></canvas>
+  <div class="big" id="big">Tap Start</div>
+  <div class="ax l">← moving away</div><div class="ax c" id="fq">19.0 kHz</div><div class="ax r">moving toward →</div>
+</div>
+<div class="dir" aria-hidden="true"><i id="dirbar"></i></div>
+
+<div class="stats">
+  <div class="stat"><b id="sMot">0</b><span>Motion level</span></div>
+  <div class="stat"><b id="sDir">–</b><span>Direction</span></div>
+  <div class="stat"><b id="sSpd">–</b><span>Est. speed</span></div>
+  <div class="stat"><b id="sSnr">–</b><span>Tone signal</span></div>
+</div>
+
+<div class="ctl">
+  <div class="row">
+    <button class="go" id="bStart">Start sonar</button>
+    <button id="bCal">Calibrate</button>
+    <button id="bDemo">Demo</button>
+  </div>
+  <label>Sensitivity <input type="range" id="sens" min="1" max="10" value="6"></label>
+  <label>Tone volume <input type="range" id="vol" min="5" max="100" value="70"></label>
+  <label>Tone frequency
+    <select id="freq"><option value="17000">17.0 kHz (audible to most)</option><option value="18000">18.0 kHz</option><option value="18500">18.5 kHz</option><option value="19000" selected>19.0 kHz</option><option value="19500">19.5 kHz</option><option value="20000">20.0 kHz</option><option value="20500">20.5 kHz</option></select>
+  </label>
+  <label class="chk"><input type="checkbox" id="vib" checked> Vibrate on motion</label>
+  <div class="msg" id="msg">Lay the phone flat with the speaker facing the area you want to watch.</div>
+</div>
+
+<section>
+  <h2>Motion log</h2>
+  <ol class="log" id="log"></ol>
+  <p class="empty" id="logEmpty">No motion yet. Events appear here with time, direction and peak level.</p>
+</section>
+
+<section>
+  <h2>How to get a good reading</h2>
+  <details open><summary>Setup</summary><ol>
+    <li>Turn media volume up and switch off Bluetooth audio, so the tone comes from the phone's own speaker.</li>
+    <li>Tap Calibrate once in each new spot. It tries frequencies and picks the highest one your speaker and mic handle well.</li>
+    <li>Keep the phone still. Moving the phone itself looks like motion.</li>
+    <li>Give it two seconds after Start to learn the quiet room before you move.</li>
+  </ol></details>
+  <details><summary>What it can and can't do</summary><ul>
+    <li>Range is roughly 1 to 4 meters, best for a person walking or waving.</li>
+    <li>It senses movement, not presence. Someone standing still won't show.</li>
+    <li>Direction means toward or away from the phone, not a position.</li>
+    <li>Sound doesn't pass through walls the way radar does.</li>
+    <li>Some people, and many pets, can hear 17 to 19 kHz. Use the highest frequency that calibrates well.</li>
+    <li>iPhones often route sound to the quiet earpiece while the mic is on. If the tone signal reads low, try the bottom speaker by raising volume, or use an Android phone.</li>
+  </ul></details>
+  <details><summary>How it works</summary><p>The speaker plays a steady tone. Sound bouncing off something that moves comes back slightly higher in pitch if it moves toward the phone and lower if it moves away: the Doppler effect. At 19 kHz, walking at 1 m/s shifts the echo by about 110 Hz. The app runs an 8192-point FFT on the mic signal about 60 times a second, measures the energy that appears beside the tone compared with a quiet-room baseline, and turns the shift into direction and speed (speed = shift × 343 / (2 × tone)).</p></details>
+</section>
+</div>
+
+<script>
+// DSP-START
+// Pure analysis of one FFT frame (dB values). k0 = expected tone bin.
+function analyzeFrame(db, k0, guard, span){
+  let kp = k0, best = -Infinity;
+  for (let k = k0 - 3; k <= k0 + 3; k++) if (db[k] > best){ best = db[k]; kp = k; }
+  const far = [];
+  for (let i = span + 10; i <= span + 40; i++){ if (kp + i < db.length) far.push(db[kp + i]); far.push(db[kp - i]); }
+  far.sort((a, b) => a - b);
+  const noiseDb = far[far.length >> 1];
+  const lin = d => Math.pow(10, d / 10), nl = lin(noiseDb) * 2, pl = lin(best);
+  let up = 0, down = 0, upM = 0, dnM = 0;
+  for (let i = guard + 1; i <= span; i++){
+    const u = Math.max(0, lin(db[kp + i]) - nl), d = Math.max(0, lin(db[kp - i]) - nl);
+    up += u; down += d; upM += u * i; dnM += d * i;
+  }
+  return { kp, pilotDb: best, noiseDb, up: up / pl, down: down / pl,
+           upC: up > 0 ? upM / up : 0, dnC: down > 0 ? dnM / down : 0 };
+}
+// Turns frame results into motion decisions with an adaptive quiet baseline.
+function makeDetector(){
+  const st = { bu: 0, bd: 0, n: 0, learn: 90 };
+  return function(r, thrDb){
+    const eps = 1e-9;
+    if (st.n < st.learn){ st.bu += r.up; st.bd += r.down; st.n++;
+      if (st.n === st.learn){ st.bu /= st.learn; st.bd /= st.learn; }
+      return { learning: true, riseUp: 0, riseDn: 0, motion: false, dir: 0 }; }
+    const riseUp = 10 * Math.log10((r.up + eps) / (st.bu + eps));
+    const riseDn = 10 * Math.log10((r.down + eps) / (st.bd + eps));
+    const motion = Math.max(riseUp, riseDn) > thrDb;
+    if (!motion){ st.bu += (r.up - st.bu) * 0.01; st.bd += (r.down - st.bd) * 0.01; }
+    let dir = 0;
+    if (motion){ if (riseUp - riseDn > 2) dir = 1; else if (riseDn - riseUp > 2) dir = -1; }
+    return { learning: false, riseUp, riseDn, motion, dir };
+  };
+}
+// DSP-END
+
+{
+const $ = id => document.getElementById(id);
+const FFT = 8192, C = 343, MAXV = 3;
+let ctx, osc, gain, an, stream, buf, raf, running = false, demo = false, detect, wake;
+let f0 = 19000, binHz = 48000 / FFT, k0, span, guard = 3, hold = 0, ev = null, lastVib = 0;
+const events = [];
+const cv = $('wf'), g2 = cv.getContext('2d');
+
+try { const s = JSON.parse(localStorage.getItem('sonar') || '{}');
+  if (s.freq) $('freq').value = s.freq; if (s.sens) $('sens').value = s.sens;
+  if (s.vol) $('vol').value = s.vol; if (s.vib === false) $('vib').checked = false; } catch(e){}
+function save(){ try { localStorage.setItem('sonar', JSON.stringify({freq: $('freq').value, sens: $('sens').value, vol: $('vol').value, vib: $('vib').checked})); } catch(e){} }
+
+function say(t, err){ $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); }
+function setup(){ f0 = +$('freq').value; k0 = Math.round(f0 / binHz);
+  span = Math.min(Math.ceil(2 * MAXV * f0 / C / binHz), Math.floor((FFT / 2 - 45 - k0)) - 1);
+  $('fq').textContent = (f0 / 1000).toFixed(1) + ' kHz'; detect = makeDetector(); hold = 0; }
+function vol(){ return Math.pow(+$('vol').value / 100, 2) * 0.9; }
+function thr(){ return 13 - +$('sens').value * 1.1; }
+
+function size(){ const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * d | 0); cv.height = Math.max(1, r.height * d | 0);
+  g2.fillStyle = '#021614'; g2.fillRect(0, 0, cv.width, cv.height); }
+const sizer = new ResizeObserver(size); sizer.observe($('scope'));
+
+function color(v){ // v 0..1 -> teal to coral ramp
+  const t = Math.max(0, Math.min(1, v));
+  if (t < .5){ const k = t * 2; return [2 + 20 * k, 22 + 150 * k, 20 + 140 * k]; }
+  const k = (t - .5) * 2; return [22 + 233 * k, 172 - 65 * k, 160 - 86 * k];
+}
+function drawRow(db, r){
+  const W = cv.width, H = cv.height, rowH = Math.max(2, (devicePixelRatio || 1) * 2 | 0);
+  g2.drawImage(cv, 0, rowH); // scroll down
+  const n = span * 2 + 1, img = g2.createImageData(W, rowH);
+  for (let x = 0; x < W; x++){
+    const k = r.kp - span + Math.floor(x / W * n), v = (db[k] - r.noiseDb) / 50;
+    const [cr, cg, cb] = color(v);
+    for (let y = 0; y < rowH; y++){ const o = (y * W + x) * 4; img.data[o] = cr; img.data[o+1] = cg; img.data[o+2] = cb; img.data[o+3] = 255; }
+  }
+  g2.putImageData(img, 0, 0);
+  g2.fillStyle = '#ffffff22'; g2.fillRect(W / 2 - 1, 0, 2, H);
+}
+
+let dt = 0; // demo time
+function demoFrame(){
+  dt += 1 / 60; const d = new Float32Array(FFT / 2);
+  for (let i = 0; i < d.length; i++) d[i] = -110 + Math.random() * 6;
+  for (let i = -3; i <= 3; i++) d[k0 + i] = -20 - Math.abs(i) * 14;
+  const ph = dt % 8;
+  if (ph > 2.5 && ph < 4.5 || ph > 5.5 && ph < 7.5){
+    const v = (ph < 5 ? 1.2 : -0.9) * Math.sin(Math.PI * ((ph % 2.5) / 2)) , c = k0 + v * 2 * f0 / C / binHz;
+    for (let i = -6; i <= 6; i++){ const k = Math.round(c) + i; d[k] = Math.max(d[k], -55 - i * i * 1.5 + Math.random() * 4); }
+  }
+  return d;
+}
+
+function loop(){
+  raf = requestAnimationFrame(loop);
+  let db;
+  if (demo) db = demoFrame(); else { an.getFloatFrequencyData(buf); db = buf; }
+  const r = analyzeFrame(db, k0, guard, span), m = detect(r, thr());
+  const snr = r.pilotDb - r.noiseDb;
+  drawRow(db, r);
+  $('sSnr').textContent = snr.toFixed(0) + ' dB';
+  if (m.learning){ $('big').textContent = 'Learning the room…'; $('big').className = 'big'; return; }
+  if (snr < 15 && !demo){ $('big').textContent = 'Tone too weak'; say('The mic barely hears the tone. Raise volume, run Calibrate, or pick a lower frequency.', true); }
+  const rise = Math.max(m.riseUp, m.riseDn, 0), lvl = Math.min(100, Math.round(rise / (thr() * 2.5) * 100));
+  const now = performance.now();
+  if (m.motion){ hold = now + 500;
+    if (!ev){ ev = { t: new Date(), up: 0, dn: 0, peak: 0 };
+      if ($('vib').checked && navigator.vibrate && now - lastVib > 1500){ navigator.vibrate(120); lastVib = now; } }
+    if (m.dir > 0) ev.up++; else if (m.dir < 0) ev.dn++; ev.peak = Math.max(ev.peak, lvl);
+  } else if (ev && now > hold){ events.unshift(ev); events.length = Math.min(events.length, 50); ev = null; renderLog(); }
+  const active = now < hold, side = m.riseUp >= m.riseDn ? 1 : -1;
+  const vHz = (side > 0 ? r.upC : r.dnC) * binHz, spd = vHz * C / (2 * f0);
+  $('sMot').textContent = lvl;
+  $('sDir').textContent = !active ? '–' : m.dir > 0 ? 'Toward' : m.dir < 0 ? 'Away' : 'Mixed';
+  $('sSpd').textContent = m.motion && m.dir ? spd.toFixed(1) + ' m/s' : '–';
+  const bar = $('dirbar'), w = active ? lvl / 2 : 0;
+  bar.style.width = w + '%'; bar.style.left = (m.dir < 0 ? 50 - w : 50) + '%';
+  if (snr >= 15 || demo){ $('big').textContent = active ? (m.dir > 0 ? 'Motion · toward' : m.dir < 0 ? 'Motion · away' : 'Motion') : 'Watching';
+    $('big').className = 'big' + (active ? ' hot' : ''); }
+  $('pill').textContent = active ? 'Motion detected' : (demo ? 'Demo' : 'Listening');
+  $('pill').className = 'pill ' + (active ? 'hot' : 'on');
+}
+
+function renderLog(){
+  $('logEmpty').hidden = events.length > 0;
+  $('log').innerHTML = events.map(e => {
+    const d = e.up > e.dn * 1.5 ? 'Toward' : e.dn > e.up * 1.5 ? 'Away' : 'Mixed / side to side';
+    const t = e.t.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+    return `<li><time>${t}</time><span class="t">${d}</span><span>peak ${e.peak}</span></li>`; }).join('');
+}
+
+async function startAudio(){
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){
+    say('Microphone access needs this page opened over https (or localhost). Open the hosted link instead of a saved file.', true); return false; }
+  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch(e){}
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  await ctx.resume(); binHz = ctx.sampleRate / FFT;
+  an = ctx.createAnalyser(); an.fftSize = FFT; an.smoothingTimeConstant = 0; an.minDecibels = -140; an.maxDecibels = 0;
+  ctx.createMediaStreamSource(stream).connect(an);
+  buf = new Float32Array(an.frequencyBinCount);
+  gain = ctx.createGain(); gain.gain.value = 0;
+  osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = +$('freq').value;
+  osc.connect(gain).connect(ctx.destination); osc.start();
+  gain.gain.setTargetAtTime(vol(), ctx.currentTime, 0.05);
+  try { wake = await navigator.wakeLock?.request('screen'); } catch(e){}
+  return true;
+}
+function stopAll(){
+  cancelAnimationFrame(raf); running = false; demo = false;
+  try { gain.gain.setTargetAtTime(0, ctx.currentTime, 0.03); setTimeout(() => { osc.stop(); ctx.close(); }, 150); } catch(e){}
+  stream?.getTracks().forEach(t => t.stop()); stream = null; wake?.release?.(); wake = null;
+  $('bStart').textContent = 'Start sonar'; $('bStart').className = 'go'; $('bDemo').disabled = false; $('bCal').disabled = false;
+  $('pill').textContent = 'Idle'; $('pill').className = 'pill'; $('big').textContent = 'Stopped'; $('big').className = 'big';
+}
+
+$('bStart').onclick = async () => {
+  if (running){ stopAll(); return; }
+  try { if (!await startAudio()) return; } catch(e){ say('Could not start: ' + (e.message || e.name) + '. Allow microphone access and try again.', true); return; }
+  running = true; setup(); say('Running. Keep the phone still and move in front of it.');
+  $('bStart').textContent = 'Stop'; $('bStart').className = 'go stop'; $('bDemo').disabled = true; loop();
+};
+$('bDemo').onclick = () => {
+  if (running) return; demo = running = true; binHz = 48000 / FFT; setup();
+  say('Demo with simulated echoes: someone walks toward the phone, then away. No sound or mic used.');
+  $('bStart').textContent = 'Stop'; $('bStart').className = 'go stop'; $('bDemo').disabled = true; $('bCal').disabled = true; loop();
+};
+$('bCal').onclick = async () => {
+  if (demo) return;
+  const wasRunning = running;
+  try { if (!running){ if (!await startAudio()) return; running = true; } } catch(e){ say('Could not start: ' + (e.message || e.name), true); return; }
+  cancelAnimationFrame(raf); $('bCal').disabled = true;
+  const opts = [...$('freq').options].map(o => +o.value).filter(f => f < ctx.sampleRate / 2 - 800).reverse();
+  const res = [];
+  for (const f of opts){
+    say('Calibrating… testing ' + (f / 1000).toFixed(1) + ' kHz');
+    osc.frequency.setValueAtTime(f, ctx.currentTime); gain.gain.setTargetAtTime(vol(), ctx.currentTime, 0.03);
+    await new Promise(r => setTimeout(r, 300));
+    let s = 0; const kk = Math.round(f / binHz);
+    for (let i = 0; i < 6; i++){ an.getFloatFrequencyData(buf); const r = analyzeFrame(buf, kk, guard, 40); s += r.pilotDb - r.noiseDb; await new Promise(r => setTimeout(r, 40)); }
+    res.push({ f, snr: s / 6 });
+  }
+  const good = res.find(r => r.snr >= 30) || res.reduce((a, b) => b.snr > a.snr ? b : a);
+  $('freq').value = good.f; save(); osc.frequency.setValueAtTime(good.f, ctx.currentTime);
+  $('bCal').disabled = false;
+  say(good.snr < 15 ? `Weak at every frequency (best ${good.snr.toFixed(0)} dB at ${(good.f/1000).toFixed(1)} kHz). Raise volume or try 17 kHz.` :
+    `Picked ${(good.f/1000).toFixed(1)} kHz (${good.snr.toFixed(0)} dB above noise). Hold still while it relearns the room.`, good.snr < 15);
+  if (!wasRunning){ $('bStart').textContent = 'Stop'; $('bStart').className = 'go stop'; $('bDemo').disabled = true; }
+  setup(); loop();
+};
+$('freq').onchange = () => { save(); if (osc && running && !demo){ osc.frequency.setValueAtTime(+$('freq').value, ctx.currentTime); } if (running) setup(); };
+$('vol').oninput = () => { save(); if (gain && ctx) gain.gain.setTargetAtTime(vol(), ctx.currentTime, 0.03); };
+$('sens').oninput = save; $('vib').onchange = save;
+document.addEventListener('visibilitychange', async () => { if (!document.hidden && running && !demo){ try { wake = await navigator.wakeLock?.request('screen'); } catch(e){} } });
+renderLog();
+if (location.hash === '#demo') $('bDemo').click();
+}
+</script>
+</body>
+</html>
