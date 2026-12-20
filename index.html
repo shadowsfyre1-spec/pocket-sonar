@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pocket sonar</title>
-<meta name="claude:search" content="A phone-based acoustic sonar motion detector. The phone speaker plays a near-ultrasonic tone and the microphone listens for Doppler shifts, showing a live waterfall, motion strength, direction toward or away, and an event log. Works like a small Doppler radar or ultrasonic motion sensor.">
+<title>Pocket sentry</title>
+<meta name="claude:search" content="A phone motion sentry with two sensors. The camera tab spots movement in the picture, outlines it and saves snapshots to an evidence log with SHA-256 hashes, a hash chain, verify and export. The sonar tab plays a near-ultrasonic tone and reads Doppler shifts for direction toward or away. Works like a home security camera plus a small Doppler motion sensor.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -57,6 +57,30 @@ ol.log time{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowr
 ol.log .t{color:var(--acc);font-weight:600}
 .empty{color:var(--mute);padding:10px 2px}
 #diag table{border-collapse:collapse}#diag td,#diag th{padding:4px 16px 4px 0;text-align:left;font-variant-numeric:tabular-nums}
+.tabs{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px}
+.tabs button{min-height:40px;border:0;border-radius:999px;background:transparent;padding:0 16px}
+.tabs button[aria-selected=true]{background:var(--ok);color:#022}
+.tab[hidden]{display:none}
+.tabhead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:6px 0 12px}
+.tabhead h2{margin:0}
+.row.tight{grid-column:auto;gap:8px}.row.tight button{min-height:44px;padding:0 14px}
+.stage{position:relative;width:100%;margin:0 auto;aspect-ratio:4/3;border-radius:18px;overflow:hidden;background:#021614;border:1px solid var(--line)}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation}
+.zonehint{position:absolute;left:8px;right:8px;bottom:8px;text-align:center;font-size:14px;color:#d6f5ef;background:#021614cc;padding:6px 10px;border-radius:8px;pointer-events:none}
+ol.ev{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+ol.ev li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px;cursor:pointer}
+ol.ev img{width:96px;height:72px;object-fit:cover;border-radius:8px;background:#000}
+ol.ev b{display:block;font-weight:600}ol.ev span{display:block;font-size:14px;color:var(--mute)}
+ol.ev code{font-size:13px;color:var(--mute)}
+.vf{display:block;font-style:normal;font-size:13px;font-weight:600}.vf.ok{color:var(--ok)}.vf.bad{color:var(--acc)}
+.viewer{position:fixed;inset:0;background:#000c;display:grid;place-items:center;padding:16px;z-index:10}
+.viewer[hidden],.glow[hidden]{display:none}
+.vbox{background:var(--panel);border-radius:16px;padding:12px;max-width:760px;width:100%;max-height:92vh;overflow:auto}
+.vbox img{width:100%;border-radius:10px;display:block}
+.vbox pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.glow{position:fixed;inset:0;background:#fff;z-index:20;display:grid;place-items:end center}
+.glow p{color:#555;font-size:14px;margin:0 0 24px}
 details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px}
 summary{font-weight:600;cursor:pointer;min-height:28px}
 details p,details li{max-width:68ch}
@@ -66,7 +90,68 @@ details p,details li{max-width:68ch}
 </head>
 <body>
 <div class="wrap">
-<header><h1>Pocket sonar</h1><div id="pill" class="pill">Idle</div></header>
+<header><h1>Pocket sentry</h1>
+<nav class="tabs" role="tablist"><button role="tab" id="tCam" data-tab="tabCam">Camera</button><button role="tab" id="tSon" data-tab="tabSonar">Sonar</button></nav></header>
+<div id="tabCam" class="tab">
+<div class="tabhead"><h2>Camera sentry</h2><div id="cPill" class="pill">Off</div></div>
+<div class="stage" id="stage">
+  <video id="vid" playsinline muted autoplay></video>
+  <canvas id="ov"></canvas>
+  <div class="big" id="cBig">Tap Start camera</div>
+  <div class="zonehint" id="zoneHint" hidden>Tap squares to ignore them. Tap Done when finished.</div>
+</div>
+
+<div class="stats">
+  <div class="stat"><b id="cMot">0%</b><span>Area moving</span></div>
+  <div class="stat"><b id="cArm">Off</b><span>Alarm</span></div>
+  <div class="stat"><b id="cCnt">0</b><span>Saved events</span></div>
+  <div class="stat"><b id="cLux">–</b><span>Light level</span></div>
+</div>
+
+<div class="ctl">
+  <div class="row">
+    <button class="go" id="cStart">Start camera</button>
+    <button id="cArmBtn" disabled>Arm in 10 s</button>
+    <button id="cZones" disabled>Ignore zones</button>
+  </div>
+  <label>Sensitivity <input type="range" id="cSens" min="1" max="10" value="6"></label>
+  <label>Alert when
+    <select id="cMode"><option value="cam">Camera sees motion</option><option value="either">Camera or sonar</option><option value="both">Camera and sonar agree</option></select>
+  </label>
+  <label>Camera
+    <select id="cFace"><option value="environment">Rear camera</option><option value="user">Front camera</option></select>
+  </label>
+  <label class="chk"><input type="checkbox" id="cSonar"> Run sonar too</label>
+  <label class="chk"><input type="checkbox" id="cBeep"> Alarm sound</label>
+  <label class="chk" id="torchRow" hidden><input type="checkbox" id="cTorch"> Flashlight on</label>
+  <div class="row"><button id="cGlow">Screen glow (night, front camera)</button></div>
+  <div class="msg" id="cMsg">Prop the phone up facing the doorway or room. Tap Arm, then leave the frame.</div>
+</div>
+
+<section>
+  <div class="tabhead"><h2>Evidence log</h2>
+    <div class="row tight"><button id="eVerify">Verify</button><button id="eExport">Export</button><button id="eClear">Delete all</button></div></div>
+  <p class="msg" id="eMsg">Each alert saves a snapshot, its time and a SHA-256 fingerprint on this phone only.</p>
+  <ol class="ev" id="evList"></ol>
+  <p class="empty" id="evEmpty">No events saved yet. Arm the sentry to start recording.</p>
+</section>
+
+<section>
+  <h2>About the camera sentry</h2>
+  <details><summary>How it detects motion</summary><p>About ten times a second, the app shrinks the camera picture to 160 pixels wide in grayscale and compares it with a slowly updating picture of the empty scene. It ignores overall brightness shifts from auto exposure, then counts 4×4 pixel blocks that changed. Enough changed blocks for two frames in a row counts as motion. A change across most of the picture is treated as lights switching, not a person.</p></details>
+  <details><summary>How the evidence log proves integrity</summary><p>Each snapshot gets a SHA-256 hash of its exact bytes. Every entry also gets a chain hash that combines the previous entry's chain hash with this entry's hash, time and trigger. Change one byte of an image and its hash no longer matches. Delete or reorder an entry and every chain hash after it breaks. Verify recomputes both. Export saves the images with a manifest.json listing every hash, which is how a forensic examiner documents evidence.</p></details>
+  <details><summary>Limits and good practice</summary><ul>
+    <li>iPhone Safari stops the camera when the screen locks or you switch apps. Keep the app open, plugged in, with the screen on.</li>
+    <li>It needs some light. Screen glow lights a nearby area with the front camera. The flashlight option only appears when the browser supports it.</li>
+    <li>Snapshots stay in this browser on this phone. Clearing Safari website data deletes them, so export anything you want to keep.</li>
+    <li>Only watch spaces you control. Recording other people can be illegal where they expect privacy.</li>
+  </ul></details>
+</section>
+</div>
+<div class="glow" id="glow" hidden><p id="glowTxt">Screen glow on. Tap anywhere to exit.</p></div>
+
+<div id="tabSonar" class="tab">
+<div class="tabhead"><h2>Acoustic sonar</h2><div id="pill" class="pill">Idle</div></div>
 
 <div class="scope" id="scope"><canvas id="wf"></canvas>
   <div class="big" id="big">Tap Start</div>
@@ -126,6 +211,8 @@ details p,details li{max-width:68ch}
   <details><summary>How it works</summary><p>The speaker plays a steady tone. Sound bouncing off something that moves comes back slightly higher in pitch if it moves toward the phone and lower if it moves away: the Doppler effect. At 19 kHz, walking at 1 m/s shifts the echo by about 110 Hz. The app runs an 8192-point FFT on the mic signal about 60 times a second, measures the energy that appears beside the tone compared with a quiet-room baseline, and turns the shift into direction and speed (speed = shift × 343 / (2 × tone)).</p></details>
 </section>
 </div>
+</div>
+<div class="viewer" id="viewer" hidden><div class="vbox"><img id="viewImg" alt="Snapshot"><pre id="viewMeta"></pre><button id="viewClose">Close</button></div></div>
 
 <script>
 // DSP-START
@@ -184,6 +271,7 @@ const FFT = 8192, C = 343, MAXV = 3;
 let ctx, osc, gain, an, stream, buf, raf, running = false, demo = false, detect, wake;
 let f0 = 19000, binHz = 48000 / FFT, k0, span, guard = 3, hold = 0, ev = null, lastVib = 0;
 const events = [], diag = {};
+window.sonarBus = { running: false, at: 0 };
 function showDiag(){
   const cal = (diag.cal || []).map(c => `<tr><td>${(c.f/1000).toFixed(1)} kHz</td><td>${c.snr.toFixed(0)} dB</td></tr>`).join('');
   const yn = v => v === undefined ? 'unknown' : v ? 'on' : 'off';
@@ -244,6 +332,7 @@ function demoFrame(){
 function loop(){
   raf = requestAnimationFrame(loop);
   let db;
+  window.sonarBus.running = true;
   if (demo) db = demoFrame(); else { an.getFloatFrequencyData(buf); db = buf; }
   const r = analyzeFrame(db, k0, guard, span), m = detect(db, r.kp, thr());
   const snr = r.pilotDb - r.noiseDb;
@@ -254,7 +343,7 @@ function loop(){
   if (snr < 15 && !demo){ $('big').textContent = 'Tone too weak'; say('The mic barely hears the tone. Turn the silent switch off, raise media volume, run Calibrate, or pick a lower frequency.', true); }
   const rise = Math.max(m.riseUp, m.riseDn, 0), lvl = Math.min(100, Math.round(rise / (thr() * 2.5) * 100));
   const now = performance.now();
-  if (m.motion){ hold = now + 500;
+  if (m.motion){ hold = now + 500; window.sonarBus.at = now;
     if (!ev){ ev = { t: new Date(), up: 0, dn: 0, peak: 0 };
       if ($('vib').checked && navigator.vibrate && now - lastVib > 1500){ navigator.vibrate(120); lastVib = now; } }
     if (m.dir > 0) ev.up++; else if (m.dir < 0) ev.dn++; ev.peak = Math.max(ev.peak, lvl);
@@ -304,6 +393,7 @@ async function startAudio(){
   return true;
 }
 function stopAll(){
+  window.sonarBus.running = false; const cs = document.getElementById('cSonar'); if (cs) cs.checked = false;
   cancelAnimationFrame(raf); running = false; demo = false;
   try { gain.gain.setTargetAtTime(0, ctx.currentTime, 0.03); setTimeout(() => { osc.stop(); ctx.close(); }, 150); } catch(e){}
   stream?.getTracks().forEach(t => t.stop()); stream = null; wake?.release?.(); wake = null;
@@ -353,6 +443,222 @@ $('sens').oninput = save; $('vib').onchange = save;
 document.addEventListener('visibilitychange', async () => { if (!document.hidden && running && !demo){ try { wake = await navigator.wakeLock?.request('screen'); } catch(e){} } });
 renderLog();
 if (location.hash === '#demo') $('bDemo').click();
+}
+</script>
+<script>
+// CAM-START
+// Pure block-motion analysis on a grayscale frame. Exposed for tests.
+function camAnalyze(g, bg, w, h, mask, pixThr, B){
+  let mg = 0, mb = 0; const n = w * h;
+  for (let i = 0; i < n; i++){ mg += g[i]; mb += bg[i]; }
+  const off = (mg - mb) / n; // global brightness shift (auto exposure)
+  const bw = Math.floor(w / B), bh = Math.floor(h / B), act = new Uint8Array(bw * bh);
+  let cnt = 0, valid = 0, x0 = bw, y0 = bh, x1 = -1, y1 = -1;
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++){
+    if (mask && mask(bx / bw, by / bh)) continue;
+    valid++; let c = 0;
+    for (let y = by * B; y < by * B + B; y++) for (let x = bx * B; x < bx * B + B; x++){
+      const i = y * w + x; if (Math.abs(g[i] - bg[i] - off) > pixThr) c++; }
+    if (c >= 5){ act[by * bw + bx] = 1; cnt++; if (bx < x0) x0 = bx; if (bx > x1) x1 = bx; if (by < y0) y0 = by; if (by > y1) y1 = by; }
+  }
+  return { act, bw, bh, cnt, valid, frac: valid ? cnt / valid : 0, mean: mg / n,
+           box: x1 >= 0 ? [x0 / bw, y0 / bh, (x1 + 1) / bw, (y1 + 1) / bh] : null };
+}
+async function sha256Hex(buf){
+  const d = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function chainHash(prev, rec){
+  return sha256Hex(new TextEncoder().encode(prev + '|' + rec.sha256 + '|' + rec.time + '|' + rec.trigger));
+}
+// CAM-END
+{
+const $ = id => document.getElementById(id);
+const W = 160, B = 4, GRID_C = 8, GRID_R = 6, ZERO = '0'.repeat(64);
+const vid = $('vid'), ov = $('ov'), oc = ov.getContext('2d');
+const small = document.createElement('canvas'), sc = small.getContext('2d', { willReadFrequently: true });
+let stream = null, track = null, timer = 0, bg = null, H = 120, warm = 0, streak = 0, last = null;
+let armed = false, armAt = 0, lastSnap = 0, editing = false, wake = null, beepCtx = null;
+let mask = new Set();
+const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
+const get = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch(e){ return d; } };
+mask = new Set(get('sentryMask', []));
+for (const id of ['cSens', 'cMode', 'cFace']) { const v = get('sentry_' + id, null); if (v !== null) $(id).value = v; $(id).addEventListener('change', () => set('sentry_' + id, $(id).value)); }
+$('cBeep').checked = !!get('sentry_beep', false); $('cBeep').onchange = () => set('sentry_beep', $('cBeep').checked);
+const inMask = (fx, fy) => mask.has(Math.floor(fy * GRID_R) * GRID_C + Math.floor(fx * GRID_C));
+const pixThr = () => 46 - +$('cSens').value * 3.5;          // sens 6 -> 25 grey levels
+const minBlocks = () => Math.max(2, 13 - +$('cSens').value); // sens 6 -> 7 blocks
+function cmsg(t, err){ $('cMsg').textContent = t; $('cMsg').className = 'msg' + (err ? ' err' : ''); }
+function pill(t, cls){ $('cPill').textContent = t; $('cPill').className = 'pill ' + (cls || ''); }
+
+// ---------- evidence store (IndexedDB) ----------
+let dbp = null;
+function db(){ if (!dbp) dbp = new Promise((res, rej) => { const r = indexedDB.open('pocket-sentry', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('events', { keyPath: 'id', autoIncrement: true });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); return dbp; }
+async function store(mode, fn){ const d = await db(); return new Promise((res, rej) => {
+  const tx = d.transaction('events', mode), st = tx.objectStore('events'), q = fn(st);
+  tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+const allEvents = () => store('readonly', s => s.getAll());
+let urls = [];
+async function renderEvents(){
+  let evs = []; try { evs = await allEvents(); } catch(e){ $('eMsg').textContent = 'This browser blocked on-device storage, so events cannot be saved.'; }
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  $('cCnt').textContent = evs.length; $('evEmpty').hidden = evs.length > 0;
+  $('evList').innerHTML = evs.slice().reverse().map(e => { const u = URL.createObjectURL(e.blob); urls.push(u);
+    const t = new Date(e.time).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    const trig = { cam: 'Camera', sonar: 'Sonar', both: 'Camera + sonar' }[e.trigger] || 'Camera';
+    return `<li data-id="${+e.id}"><img src="${u}" alt="Snapshot ${+e.id}"><div><b>#${+e.id} · ${t}</b><span>${trig} · ${+e.pct}% of view moving</span><code>${String(e.sha256).slice(0, 16)}…</code><em class="vf" id="vf${+e.id}"></em></div></li>`; }).join('');
+}
+$('evList').onclick = async ev => { const li = ev.target.closest('li'); if (!li) return;
+  const e = (await allEvents()).find(x => x.id === +li.dataset.id); if (!e) return;
+  $('viewImg').src = li.querySelector('img').src; $('viewMeta').textContent =
+    `Event #${e.id}\nTime: ${e.time}\nTrigger: ${e.trigger}\nArea moving: ${e.pct}%\nImage: ${e.w}×${e.h} JPEG\nSHA-256: ${e.sha256}\nChain: ${e.chain}`;
+  $('viewer').hidden = false; };
+$('viewClose').onclick = () => { $('viewer').hidden = true; };
+
+async function snapshot(trigger, pct){
+  const c = document.createElement('canvas'); c.width = vid.videoWidth; c.height = vid.videoHeight;
+  c.getContext('2d').drawImage(vid, 0, 0);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)); if (!blob) return;
+  const sha = await sha256Hex(await blob.arrayBuffer());
+  const evs = await allEvents(), prev = evs.length ? evs[evs.length - 1].chain : ZERO;
+  const rec = { time: new Date().toISOString(), trigger, pct: Math.round(pct * 1000) / 10, sha256: sha, blob, w: c.width, h: c.height };
+  rec.chain = await chainHash(prev, rec);
+  await store('readwrite', s => s.add(rec)); renderEvents();
+}
+$('eVerify').onclick = async () => {
+  const evs = await allEvents(); let prev = ZERO, bad = 0;
+  for (const e of evs){
+    const okImg = (await sha256Hex(await e.blob.arrayBuffer())) === e.sha256;
+    const okChain = (await chainHash(prev, e)) === e.chain; prev = e.chain;
+    const el = $('vf' + e.id); if (el){ el.textContent = okImg && okChain ? 'Verified' : !okImg ? 'Image altered' : 'Chain broken'; el.className = 'vf ' + (okImg && okChain ? 'ok' : 'bad'); }
+    if (!okImg || !okChain) bad++;
+  }
+  $('eMsg').textContent = evs.length ? (bad ? `${bad} of ${evs.length} entries failed verification.` : `All ${evs.length} entries verified: images unchanged and chain intact.`) : 'Nothing to verify yet.';
+};
+$('eExport').onclick = async () => {
+  const evs = await allEvents(); if (!evs.length){ $('eMsg').textContent = 'Nothing to export yet.'; return; }
+  const name = e => `sentry-${String(e.id).padStart(4, '0')}-${e.time.replace(/[:.]/g, '-')}.jpg`;
+  const manifest = { tool: 'Pocket sentry', exported: new Date().toISOString(), hash: 'SHA-256', chain_rule: 'chain = SHA256(prev_chain|sha256|time|trigger), first prev_chain = 64 zeros',
+    events: evs.map(e => ({ id: e.id, file: name(e), time: e.time, trigger: e.trigger, area_moving_pct: e.pct, width: e.w, height: e.h, sha256: e.sha256, chain: e.chain })) };
+  const files = [new File([JSON.stringify(manifest, null, 2)], 'manifest.json', { type: 'application/json' }),
+    ...evs.map(e => new File([e.blob], name(e), { type: 'image/jpeg' }))];
+  try { if (navigator.canShare && navigator.canShare({ files })){ await navigator.share({ files, title: 'Pocket sentry evidence' }); $('eMsg').textContent = 'Export shared. Choose Save to Files to keep the originals.'; return; } } catch(e){ if (e.name === 'AbortError') return; }
+  for (const f of files){ const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); await new Promise(r => setTimeout(r, 300)); }
+  $('eMsg').textContent = `Downloaded manifest.json and ${evs.length} images.`;
+};
+let clearArm = 0;
+$('eClear').onclick = async () => {
+  if (Date.now() - clearArm > 4000){ clearArm = Date.now(); $('eClear').textContent = 'Tap again to delete'; setTimeout(() => $('eClear').textContent = 'Delete all', 4000); return; }
+  await store('readwrite', s => s.clear()); clearArm = 0; $('eClear').textContent = 'Delete all'; $('eMsg').textContent = 'All events deleted.'; renderEvents();
+};
+
+// ---------- camera ----------
+function fitStage(){ const vw = vid.videoWidth || 4, vh = vid.videoHeight || 3;
+  $('stage').style.aspectRatio = vw + ' / ' + vh; $('stage').style.maxWidth = `min(100%, calc(62vh * ${vw / vh}))`;
+  const r = ov.getBoundingClientRect(), d = devicePixelRatio || 1; ov.width = r.width * d | 0; ov.height = r.height * d | 0; }
+const stageObs = new ResizeObserver(fitStage); stageObs.observe($('stage'));
+async function startCam(){
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){ cmsg('The camera needs this page opened over https. Use the hosted link.', true); return; }
+  stopCam(true);
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: $('cFace').value, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
+  catch(e){ cmsg('Camera blocked: ' + (e.message || e.name) + '. Allow camera access for this site and try again.', true); return; }
+  track = stream.getVideoTracks()[0]; vid.srcObject = stream; await vid.play().catch(() => {});
+  await new Promise(r => vid.readyState >= 2 ? r() : vid.onloadeddata = r);
+  H = Math.round(W * vid.videoHeight / vid.videoWidth); small.width = W; small.height = H; bg = null; warm = 0; fitStage();
+  const caps = track.getCapabilities ? track.getCapabilities() : {}; $('torchRow').hidden = !caps.torch;
+  track.onended = () => { pill('Stopped', ''); cmsg('The camera stopped, usually because the screen locked or you left the app. Tap Start camera.', true); stopCam(); };
+  try { wake = await navigator.wakeLock?.request('screen'); } catch(e){}
+  $('cStart').textContent = 'Stop camera'; $('cStart').className = 'go stop'; $('cArmBtn').disabled = false; $('cZones').disabled = false;
+  pill('Watching', 'on'); cmsg('Learning the scene. Keep the phone still.'); clearInterval(timer); timer = setInterval(tick, 100);
+}
+function stopCam(quiet){ clearInterval(timer); timer = 0; stream?.getTracks().forEach(t => t.stop()); stream = null; track = null; vid.srcObject = null;
+  wake?.release?.(); wake = null; disarm();
+  $('cStart').textContent = 'Start camera'; $('cStart').className = 'go'; $('cArmBtn').disabled = true; $('cZones').disabled = true;
+  if (!quiet){ pill('Off', ''); $('cBig').textContent = 'Camera off'; $('cBig').className = 'big'; oc.clearRect(0, 0, ov.width, ov.height); } }
+$('cStart').onclick = () => stream ? stopCam() : startCam();
+$('cFace').addEventListener('change', () => { if (stream) startCam(); });
+$('cTorch').onchange = async () => { try { await track.applyConstraints({ advanced: [{ torch: $('cTorch').checked }] }); } catch(e){ cmsg('This phone did not allow the flashlight from the browser.', true); $('cTorch').checked = false; } };
+
+function disarm(){ armed = false; armAt = 0; $('cArm').textContent = 'Off'; $('cArmBtn').textContent = 'Arm in 10 s'; }
+$('cArmBtn').onclick = () => { if (armed || armAt){ disarm(); cmsg('Disarmed. Still watching, not saving.'); return; }
+  armAt = Date.now() + 10000; $('cArmBtn').textContent = 'Disarm'; cmsg('Arming in 10 seconds. Step out of view.'); };
+$('cZones').onclick = () => { editing = !editing; $('cZones').textContent = editing ? 'Done' : 'Ignore zones'; $('zoneHint').hidden = !editing; draw(last); };
+ov.addEventListener('click', e => { if (!editing) return; const r = ov.getBoundingClientRect();
+  const c = Math.floor((e.clientX - r.left) / r.width * GRID_C), rw = Math.floor((e.clientY - r.top) / r.height * GRID_R), k = rw * GRID_C + c;
+  mask.has(k) ? mask.delete(k) : mask.add(k); set('sentryMask', [...mask]); bg = null; warm = 0; draw(last); });
+
+function beep(){ if (!$('cBeep').checked) return; try { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); beepCtx.resume();
+  const o = beepCtx.createOscillator(), gn = beepCtx.createGain(), t = beepCtx.currentTime; o.frequency.value = 880;
+  gn.gain.setValueAtTime(0.0001, t); gn.gain.exponentialRampToValueAtTime(0.5, t + 0.02); gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  o.connect(gn).connect(beepCtx.destination); o.start(t); o.stop(t + 0.65); } catch(e){} }
+
+function draw(r){
+  const Wd = ov.width, Hd = ov.height; oc.clearRect(0, 0, Wd, Hd);
+  const cw = Wd / GRID_C, ch = Hd / GRID_R;
+  oc.fillStyle = 'rgba(2,22,20,.55)';
+  for (const k of mask) oc.fillRect((k % GRID_C) * cw, Math.floor(k / GRID_C) * ch, cw, ch);
+  if (editing){ oc.strokeStyle = 'rgba(214,245,239,.6)'; oc.lineWidth = 1;
+    for (let i = 1; i < GRID_C; i++){ oc.beginPath(); oc.moveTo(i * cw, 0); oc.lineTo(i * cw, Hd); oc.stroke(); }
+    for (let i = 1; i < GRID_R; i++){ oc.beginPath(); oc.moveTo(0, i * ch); oc.lineTo(Wd, i * ch); oc.stroke(); } }
+  if (!r) return;
+  const bwp = Wd / r.bw, bhp = Hd / r.bh; oc.fillStyle = 'rgba(255,107,74,.45)';
+  for (let i = 0; i < r.act.length; i++) if (r.act[i]) oc.fillRect((i % r.bw) * bwp, Math.floor(i / r.bw) * bhp, bwp, bhp);
+  if (r.box && r.cnt >= minBlocks()){ oc.strokeStyle = '#ff6b4a'; oc.lineWidth = 3 * (devicePixelRatio || 1);
+    oc.strokeRect(r.box[0] * Wd, r.box[1] * Hd, (r.box[2] - r.box[0]) * Wd, (r.box[3] - r.box[1]) * Hd); }
+}
+
+function tick(){
+  if (!stream || vid.readyState < 2) return;
+  sc.drawImage(vid, 0, 0, W, H);
+  const px = sc.getImageData(0, 0, W, H).data, g = new Float32Array(W * H);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+  if (!bg){ bg = g.slice(); warm = 0; }
+  const r = camAnalyze(g, bg, W, H, inMask, pixThr(), B); last = r;
+  const lightsChange = r.frac > 0.6;
+  const moving = !lightsChange && r.cnt >= minBlocks();
+  streak = moving ? streak + 1 : 0;
+  const a = moving ? 0.01 : lightsChange ? 0.5 : 0.06;
+  for (let i = 0; i < g.length; i++) bg[i] += (g[i] - bg[i]) * a;
+  warm++;
+  $('cLux').textContent = r.mean < 25 ? 'Too dark' : r.mean < 60 ? 'Dim' : 'Good';
+  $('cMot').textContent = (Math.round(r.frac * 1000) / 10) + '%';
+  draw(r);
+  if (warm < 15){ $('cBig').textContent = 'Learning the scene…'; $('cBig').className = 'big'; return; }
+  const now = Date.now();
+  if (armAt && !armed){ const s = Math.ceil((armAt - now) / 1000);
+    if (s <= 0){ armed = true; armAt = 0; $('cArm').textContent = 'Armed'; cmsg('Armed. Events are being saved.'); }
+    else $('cArm').textContent = s + ' s'; }
+  const cam = streak >= 2, bus = window.sonarBus || {}, son = bus.running && performance.now() - (bus.at || 0) < 1500;
+  const mode = $('cMode').value;
+  const fire = mode === 'cam' ? cam : mode === 'either' ? cam || son : cam && son;
+  if (mode !== 'cam' && !bus.running && warm % 50 === 0) cmsg('This alert mode uses sonar. Tick Run sonar too.', true);
+  $('cBig').textContent = lightsChange ? 'Lighting changed' : fire ? 'Motion' + (son && cam ? ' · camera + sonar' : son ? ' · sonar' : '') : 'Watching';
+  $('cBig').className = 'big' + (fire ? ' hot' : '');
+  pill(fire ? 'Motion detected' : armed ? 'Armed' : 'Watching', fire ? 'hot' : 'on');
+  if (fire && armed && now - lastSnap > 4000){ lastSnap = now; beep();
+    snapshot(cam && son ? 'both' : cam ? 'cam' : 'sonar', r.frac).catch(e => cmsg('Could not save the snapshot: ' + e.message, true)); }
+}
+
+$('cSonar').onchange = () => { const b = document.getElementById('bStart'), on = window.sonarBus?.running;
+  if ($('cSonar').checked !== !!on) b.click(); };
+$('cGlow').onclick = async () => { if ($('cFace').value !== 'user'){ $('cFace').value = 'user'; set('sentry_cFace', 'user'); if (stream) await startCam(); }
+  $('glow').hidden = false; try { await document.documentElement.requestFullscreen?.(); } catch(e){} };
+$('glow').onclick = () => { $('glow').hidden = true; try { document.exitFullscreen?.(); } catch(e){} };
+setInterval(() => { if (!$('glow').hidden) $('glowTxt').textContent = ($('cPill').textContent) + '. Tap anywhere to exit.'; }, 500);
+document.addEventListener('visibilitychange', async () => { if (!document.hidden && stream){ try { wake = await navigator.wakeLock?.request('screen'); } catch(e){} } });
+renderEvents();
+if (location.hash === '#camtest') startCam().then(() => setTimeout(() => $('cArmBtn').click(), 2500));
+}
+{
+const tabs = [...document.querySelectorAll('.tabs button')];
+function show(id){ tabs.forEach(b => { const on = b.dataset.tab === id; b.setAttribute('aria-selected', on); document.getElementById(b.dataset.tab).hidden = !on; });
+  try { localStorage.setItem('sentryTab', id); } catch(e){} }
+tabs.forEach(b => b.onclick = () => show(b.dataset.tab));
+let t = 'tabCam'; try { t = localStorage.getItem('sentryTab') || t; } catch(e){}
+if (location.hash === '#demo') t = 'tabSonar';
+show(t);
 }
 </script>
 </body>

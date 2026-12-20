@@ -1,5 +1,8 @@
-# Pocket sonar
+# Pocket sentry
 
-A phone-only acoustic sonar motion detector. The speaker plays a near-ultrasonic tone (17–20.5 kHz) and the microphone listens for Doppler shifts, showing motion level, direction (toward or away), estimated speed and an event log.
+A phone-only motion sentry that runs in the browser, built for iPhone Safari.
 
-Open the GitHub Pages link on a phone, tap **Calibrate**, then **Start sonar**. Add `#demo` to the URL for a simulated run with no mic. Range is roughly 1–4 m; it senses movement, not presence.
+- **Camera tab:** frame-differencing motion detection with a heatmap, ignore zones, a 10-second arm delay, and an evidence log. Each alert saves a snapshot with a SHA-256 hash and a hash chain (`chain = SHA256(prev_chain|sha256|time|trigger)`). Verify re-checks both, and Export shares the images plus `manifest.json`.
+- **Sonar tab:** plays a near-ultrasonic tone and reads Doppler shifts to tell whether motion is toward or away. It can run alongside the camera, with alert modes for camera only, camera or sonar, and camera and sonar agree.
+
+Open the GitHub Pages link on the phone and allow camera access. Everything stays on the device. Add `#demo` to the URL for a simulated sonar run.
