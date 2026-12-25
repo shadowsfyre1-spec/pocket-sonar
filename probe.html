@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sonar probe</title>
+<link rel="icon" href="data:,">
+<style>
+/* A test bench, not a product: one column, plain readouts, everything measurable on screen. */
+:root{color-scheme:dark;--bg:#04211f;--panel:#073330;--ink:#d6f5ef;--mute:#86b7af;--line:#0f4a45;--acc:#ff6b4a;--ok:#3fe0c5}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:16px max(4vw,14px) 48px}
+h1{font-size:28px;margin:4px 0 2px}h2{font-size:19px;margin:0 0 8px}
+p.sub{color:var(--mute);margin:0 0 14px;font-size:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{font:600 16px system-ui,sans-serif;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button.go{background:var(--ok);color:#022;border-color:transparent}
+button.stop{background:var(--acc);color:#fff;border-color:transparent}
+button:disabled{opacity:.45}
+label{display:flex;flex-direction:column;gap:2px;font-size:14px;color:var(--mute);flex:1 1 140px}
+label.chk{flex-direction:row;align-items:center;gap:8px;min-height:44px}
+input[type=range]{width:100%;height:40px;accent-color:var(--ok)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--ok)}
+input[type=number],select{font:16px system-ui;min-height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+.msg{font-size:14px;color:var(--mute);min-height:1.4em;margin-top:8px}
+.msg.err{color:var(--acc);font-weight:600}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.stat b{display:block;font-size:20px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--mute)}
+.scope{position:relative;height:300px;border-radius:12px;overflow:hidden;background:#021614;border:1px solid var(--line)}
+.scope canvas{position:absolute;inset:0;width:100%;height:100%}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--mute);margin-top:2px;font-variant-numeric:tabular-nums}
+#sweepCv{width:100%;height:170px;display:block;background:#021614;border-radius:12px;border:1px solid var(--line)}
+table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}td,th{padding:2px 12px 2px 0;text-align:left}
+pre{white-space:pre-wrap;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:240px;overflow:auto}
+details summary{cursor:pointer;font-weight:600}
+ol,ul{padding-left:20px;margin:6px 0}li{margin:3px 0}
+@media (max-width:420px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Sonar probe</h1>
+<p class="sub">Hardware test for the chirp sonar. It answers two questions about your iPhone in Safari: which high frequencies make it from the speaker to the mic, and whether chirp echoes show up with a distance. <a href="./" style="color:var(--ok)">Back to the app</a></p>
+
+<section>
+  <h2>1. Setup</h2>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="ec"> Phone echo cancellation on</label>
+    <label>Safari audio session<select id="sess"><option value="">Leave default</option><option value="play-and-record">play-and-record</option><option value="playback">playback</option><option value="auto">auto</option></select></label>
+  </div>
+  <div class="row">
+    <label>Output level <output id="volO">50%</output><input type="range" id="vol" min="5" max="100" value="50"></label>
+    <label>Room temperature °C<input type="number" id="temp" value="20" min="-10" max="45" step="1"></label>
+  </div>
+  <div class="row"><button class="go" id="start">Start audio</button></div>
+  <div class="msg" id="msg">Turn the silent switch off and media volume up. Tap Start and allow the microphone.</div>
+  <div class="stats">
+    <div class="stat"><b id="dRate">–</b><span>Sample rate</span></div>
+    <div class="stat"><b id="dLat">–</b><span>Base + output latency</span></div>
+    <div class="stat"><b id="dProc">–</b><span>Echo canc. / noise / auto gain</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>2. Tone sweep</h2>
+  <p class="sub">Plays 16 to 22.5 kHz in 250 Hz steps (about 10 s) and measures how loud each one arrives at the mic. Keep the room quiet and the phone on a table. The lower steps are audible.</p>
+  <div class="row"><button id="sweep" disabled>Run sweep</button><button id="useBand" disabled>Use this band for chirps</button></div>
+  <canvas id="sweepCv"></canvas>
+  <div class="msg" id="sweepMsg"></div>
+</section>
+
+<section>
+  <h2>3. Chirp ranging</h2>
+  <p class="sub">Sends a 10 ms chirp 25 times a second and lines every echo up against the direct speaker-to-mic sound. Lay the phone flat with its bottom edge facing a wall.</p>
+  <div class="row">
+    <button id="range" disabled>Start chirps</button>
+    <label>View<select id="view"><option value="static">Echoes (walls and objects)</option><option value="motion">Movement only</option></select></label>
+    <label>Detection threshold <output id="thrO">12 dB</output><input type="range" id="thr" min="6" max="20" value="12"></label>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="rNear">–</b><span>Nearest echo</span></div>
+    <div class="stat"><b id="rStrong">–</b><span>Strongest echo</span></div>
+    <div class="stat"><b id="rMove">–</b><span>Movement at</span></div>
+    <div class="stat"><b id="rDirect">–</b><span>Direct path level</span></div>
+    <div class="stat"><b id="rJit">–</b><span>Timing jitter</span></div>
+    <div class="stat"><b id="rDrop">–</b><span>Band / dropped frames</span></div>
+  </div>
+  <div class="scope"><canvas id="eg"></canvas></div>
+  <div class="axis" id="axis"></div>
+  <div class="row" style="margin-top:10px">
+    <button id="cal" disabled>Wall is exactly 1.00 m: calibrate</button>
+    <button id="calReset" disabled>Clear calibration</button>
+  </div>
+  <div class="msg" id="rangeMsg"></div>
+</section>
+
+<section>
+  <h2>4. Send me the results</h2>
+  <div class="row"><button id="copy">Copy report</button><button id="rec" disabled>Record 10 s of raw mic audio</button></div>
+  <div class="msg" id="repMsg"></div>
+  <pre id="rep" hidden></pre>
+</section>
+
+<section>
+  <details><summary>Test steps (about 10 minutes)</summary><ol>
+    <li>Silent switch off, media volume about 75%, no Bluetooth headphones connected.</li>
+    <li>Start audio with echo cancellation unchecked and the session left default. Run the sweep.</li>
+    <li>Start chirps. Lay the phone flat with its bottom edge 1.00 m from a bare wall, measured with a tape. Wait 5 s, then tap Calibrate.</li>
+    <li>Move the phone to 0.5, 2 and 3 m from the wall and note what Nearest and Strongest echo read at each.</li>
+    <li>Switch View to Movement only, stand 1 to 2 m away and wave or walk.</li>
+    <li>Tap Copy report and paste it to me with your iPhone model and the readings from step 4.</li>
+    <li>If the sweep was weak everywhere, Stop, check echo cancellation, Start again and run the sweep once more. Copy the report again.</li>
+  </ol></details>
+  <details><summary>How to read it</summary><ul>
+    <li><b>Sweep</b>: bars show how far above the room's noise each tone arrives. 25 dB or more across 18 to 21 kHz is what the chirp sonar needs. A cliff above 20 kHz is normal.</li>
+    <li><b>Direct path</b>: the sound going straight from speaker to mic, which every distance is measured from. Around −30 dB or louder is healthy. If the probe can't find it, the speaker isn't reaching the mic.</li>
+    <li><b>Timing jitter</b>: under 0.5 samples means the browser keeps the speaker and mic on one steady clock, which ranging depends on.</li>
+    <li><b>Echogram</b>: distance runs left to right, time runs downward. A wall is a steady vertical line. The first ~15 cm are hidden behind the direct sound.</li>
+  </ul></details>
+</section>
+</div>
+
+<script src="probe-dsp.js?v=1"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), D = window.ProbeDSP;
+let ctx, node, stream, src, fs = 48000, running = false, mode = 'idle';
+let ranger = null, band = { f1: 18000, f2: 22000 }, sweepPlan = null, sweepFrames = [], sweepRes = null, sweepBand = null;
+let recording = null, lastRes = null, calOffset = 0, frameCount = 0, noInput = 0;
+const diag = {}, rangeLog = [];
+const say = (el, t, err) => { $(el).textContent = t; $(el).className = 'msg' + (err ? ' err' : ''); };
+const fmtM = R => R == null ? '–' : R.toFixed(2) + ' m';
+const gain = () => +$('vol').value / 100;
+const c = () => D.speedOfSound(+$('temp').value || 20);
+
+$('vol').oninput = () => { $('volO').textContent = $('vol').value + '%'; node && node.port.postMessage({ type: 'gain', gain: gain() }); };
+$('thr').oninput = () => { $('thrO').textContent = $('thr').value + ' dB'; if (ranger) ranger.alphaDb = +$('thr').value; };
+$('temp').onchange = () => { if (ranger) ranger.c = c(); };
+
+async function startAudio() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('needs https');
+  const sess = $('sess').value;
+  if (sess && navigator.audioSession) try { navigator.audioSession.type = sess; } catch (e) {}
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  const resumed = ctx.resume();
+  await ctx.audioWorklet.addModule('probe-worklet.js?v=1');
+  node = new AudioWorkletNode(ctx, 'probe', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+  node.port.onmessage = e => onMsg(e.data);
+  node.port.postMessage({ type: 'gain', gain: gain() });
+  node.connect(ctx.destination);
+  await resumed;
+  const ec = $('ec').checked;
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: ec, noiseSuppression: ec, autoGainControl: ec, channelCount: 1 } });
+  if (sess && navigator.audioSession) try { navigator.audioSession.type = sess; } catch (e) {}
+  src = ctx.createMediaStreamSource(stream); src.connect(node);
+  await ctx.resume();
+  fs = ctx.sampleRate;
+  const tr = stream.getAudioTracks()[0], st = tr?.getSettings?.() || {};
+  Object.assign(diag, { fs, base: ctx.baseLatency, out: ctx.outputLatency, ecReq: ec, ec: st.echoCancellation, ns: st.noiseSuppression, agc: st.autoGainControl,
+    mic: tr?.label || '', session: navigator.audioSession ? navigator.audioSession.type : 'unsupported', ua: navigator.userAgent });
+  const yn = v => v === undefined ? '?' : v ? 'on' : 'off';
+  $('dRate').textContent = (fs / 1000).toFixed(1) + ' kHz';
+  $('dLat').textContent = isFinite(ctx.baseLatency) ? ((ctx.baseLatency + (ctx.outputLatency || 0)) * 1000).toFixed(0) + ' ms' : '?';
+  $('dProc').textContent = `${yn(st.echoCancellation)} / ${yn(st.noiseSuppression)} / ${yn(st.autoGainControl)}`;
+  band = { f1: 18000, f2: Math.min(22000, fs / 2 - 1500) };
+}
+function stopAudio() {
+  try { node?.port.postMessage({ type: 'idle' }); } catch (e) {}
+  stream?.getTracks().forEach(t => t.stop());
+  try { ctx?.close(); } catch (e) {}
+  ctx = node = stream = src = null; running = false; mode = 'idle'; ranger = null;
+  $('start').textContent = 'Start audio'; $('start').className = 'go';
+  ['sweep', 'range', 'rec', 'cal', 'calReset'].forEach(id => $(id).disabled = true);
+  $('range').textContent = 'Start chirps'; $('range').className = '';
+}
+$('start').onclick = async () => {
+  if (running) { stopAudio(); say('msg', 'Stopped.'); return; }
+  $('start').disabled = true;
+  try { await startAudio(); }
+  catch (e) {
+    stopAudio();
+    say('msg', e.message === 'needs https' ? 'Open this page from the https link, not a saved file.' : 'Could not start: ' + (e.message || e.name) + '. Allow the microphone and try again.', true);
+    $('start').disabled = false; return;
+  }
+  running = true; $('start').disabled = false; $('start').textContent = 'Stop audio'; $('start').className = 'stop';
+  ['sweep', 'range', 'rec'].forEach(id => $(id).disabled = false);
+  say('msg', 'Audio running. Run the sweep next.');
+};
+
+function onMsg(m) {
+  if (m.type === 'sweepDone') { setTimeout(finishSweep, 400); return; }
+  if (m.type !== 'frame') return;
+  frameCount++;
+  if (!m.hasInput) noInput++;
+  if (recording) { recording.push(m.data); if (recording.length * m.data.length >= recording.need) finishRec(); }
+  if (m.mode === 'sweep' && mode === 'sweep') sweepFrames.push(m.data);
+  if (m.mode === 'chirp' && mode === 'chirp' && ranger) {
+    const res = ranger.push(m.k, m.data);
+    if (ranger.tau !== null && !ranger.lockReported) { ranger.lockReported = true; onLock(); }
+    for (const r of res) { lastRes = r; drawRow(r); }
+    if (res.length) updateReadouts(lastRes);
+  }
+}
+
+// ---- Sweep ----
+$('sweep').onclick = () => {
+  if (mode === 'chirp') stopChirps();
+  sweepPlan = D.sweepPlan(fs); sweepFrames = []; mode = 'sweep';
+  node.port.postMessage({ type: 'sweep', freqs: sweepPlan.freqs, step: sweepPlan.step, on: sweepPlan.on, N: 4096 });
+  $('sweep').disabled = true; $('range').disabled = true;
+  say('sweepMsg', 'Sweeping… keep quiet for about 10 seconds.');
+};
+function finishSweep() {
+  mode = 'idle'; node?.port.postMessage({ type: 'idle' });
+  const n = sweepFrames.reduce((s, f) => s + f.length, 0), x = new Float32Array(n);
+  let o = 0; for (const f of sweepFrames) { x.set(f, o); o += f.length; }
+  sweepRes = D.analyzeSweep(x, fs, sweepPlan);
+  sweepBand = D.pickBand(sweepRes, 10, 15);
+  drawSweep();
+  $('sweep').disabled = false; $('range').disabled = false;
+  const good = sweepRes.filter(r => r.f >= 18000 && r.f <= 21000);
+  const worst = good.length ? Math.min(...good.map(r => r.snr)) : 0;
+  if (noInput > frameCount * 0.5) say('sweepMsg', 'The mic delivered no audio. Stop, check microphone permission, and start again.', true);
+  else if (!sweepBand) say('sweepMsg', 'No frequency came through clearly (under 15 dB). The speaker may be routed to the earpiece. Try raising the level, toggling echo cancellation, or the play-and-record session.', true);
+  else say('sweepMsg', `Usable band ${(sweepBand.f1 / 1000).toFixed(2)}–${(sweepBand.f2 / 1000).toFixed(2)} kHz. Weakest point between 18 and 21 kHz: ${worst.toFixed(0)} dB. ${worst >= 25 ? 'Good enough for chirps.' : 'Marginal; chirps may still work at short range.'}`);
+  $('useBand').disabled = !sweepBand || sweepBand.f2 - Math.max(sweepBand.f1, 17000) < 1500;
+}
+$('useBand').onclick = () => {
+  const f1 = Math.max(17000, sweepBand.f1), f2 = Math.min(sweepBand.f2, fs / 2 - 1000);
+  band = { f1, f2 }; say('sweepMsg', `Chirps will sweep ${(f1 / 1000).toFixed(2)}–${(f2 / 1000).toFixed(2)} kHz (range cell ${(343 / 2 / (f2 - f1) * 100).toFixed(1)} cm).`);
+  if (mode === 'chirp') { stopChirps(); startChirps(); }
+};
+function drawSweep() {
+  const cv = $('sweepCv'), d = devicePixelRatio || 1, W = cv.width = cv.clientWidth * d, H = cv.height = cv.clientHeight * d, g = cv.getContext('2d');
+  g.fillStyle = '#021614'; g.fillRect(0, 0, W, H);
+  if (!sweepRes?.length) return;
+  const max = 60, bw = W / sweepRes.length, y = v => H - 18 * d - Math.max(0, Math.min(1, v / max)) * (H - 30 * d);
+  g.strokeStyle = '#ffffff33'; g.setLineDash([4 * d, 4 * d]); g.beginPath(); g.moveTo(0, y(25)); g.lineTo(W, y(25)); g.stroke(); g.setLineDash([]);
+  sweepRes.forEach((r, i) => {
+    const inBand = sweepBand && r.f >= sweepBand.f1 && r.f <= sweepBand.f2;
+    g.fillStyle = inBand ? '#3fe0c5' : '#ff6b4a'; g.fillRect(i * bw + 1, y(r.snr), bw - 2, H - 18 * d - y(r.snr));
+  });
+  g.fillStyle = '#86b7af'; g.font = `${11 * d}px system-ui`;
+  sweepRes.forEach((r, i) => { if (r.f % 1000 === 0) g.fillText((r.f / 1000) + 'k', i * bw, H - 4 * d); });
+  g.fillText('25 dB', 4 * d, y(25) - 4 * d);
+}
+
+// ---- Chirps ----
+function startChirps() {
+  ranger = new D.Ranger(fs, band.f1, band.f2, { c: c(), alphaDb: +$('thr').value, maxRange: 5 });
+  ranger.calOffset = calOffset;
+  mode = 'chirp'; lastRes = null;
+  node.port.postMessage({ type: 'chirp', chirp: ranger.chirp, N: ranger.N });
+  $('range').textContent = 'Stop chirps'; $('range').className = 'stop';
+  $('cal').disabled = false; $('calReset').disabled = false;
+  $('rDrop').textContent = `${(band.f1 / 1000).toFixed(1)}–${(band.f2 / 1000).toFixed(1)}k`;
+  say('rangeMsg', 'Locking onto the direct path… hold still.');
+  egClear(); drawAxis();
+}
+function stopChirps() {
+  mode = 'idle'; node?.port.postMessage({ type: 'idle' });
+  $('range').textContent = 'Start chirps'; $('range').className = '';
+  $('cal').disabled = true;
+}
+$('range').onclick = () => mode === 'chirp' ? stopChirps() : startChirps();
+function onLock() {
+  diag.lockRatioDb = 20 * Math.log10(ranger.lockRatio);
+  diag.ioDelay = ranger.directLag;
+  if (ranger.lockRatio < 6) say('rangeMsg', `No clear direct path (peak only ${diag.lockRatioDb.toFixed(0)} dB above the rest). The chirp is probably not reaching the mic: run the sweep and check the level, then stop and start chirps to retry.`, true);
+  else say('rangeMsg', `Locked. Direct path stands ${diag.lockRatioDb.toFixed(0)} dB above the background. Point the bottom edge at a wall.`);
+}
+function updateReadouts(r) {
+  const hits = r.hits, near = hits[0], strong = hits.reduce((a, b) => !a || b.aboveFloorDb > a.aboveFloorDb ? b : a, null);
+  $('rNear').textContent = near ? fmtM(near.R) : 'none';
+  $('rStrong').textContent = strong ? fmtM(strong.R) : 'none';
+  $('rMove').textContent = r.motion ? fmtM(r.motion.R) : '–';
+  $('rDirect').textContent = r.directDb.toFixed(0) + ' dB';
+  $('rJit').textContent = r.jitter == null ? '…' : r.jitter.toFixed(2) + ' smp';
+  $('rDrop').textContent = `${(band.f1 / 1000).toFixed(1)}–${(band.f2 / 1000).toFixed(1)}k / ${ranger.dropped}`;
+  if (r.p % 5 === 0) { rangeLog.push({ near: near?.R, strong: strong?.R, n: hits.length, direct: r.directDb, jit: r.jitter, floor: r.floorDb }); if (rangeLog.length > 120) rangeLog.shift(); }
+}
+$('cal').onclick = () => {
+  if (!lastRes) return;
+  const cands = lastRes.hits.filter(h => h.R - ranger.calOffset > 0.5 && h.R - ranger.calOffset < 1.6);
+  if (!cands.length) { say('rangeMsg', 'No echo found between 0.5 and 1.6 m. Check the wall is 1.00 m from the phone\'s bottom edge and try again.', true); return; }
+  const h = cands.reduce((a, b) => b.snrDb > a.snrDb ? b : a), raw = h.R - ranger.calOffset;
+  calOffset = 1.0 - raw; ranger.calOffset = calOffset; diag.calRaw = raw;
+  say('rangeMsg', `Calibrated: the wall read ${raw.toFixed(3)} m raw, so ${calOffset >= 0 ? '+' : ''}${(calOffset * 100).toFixed(1)} cm is added to every distance.`);
+};
+$('calReset').onclick = () => { calOffset = 0; if (ranger) ranger.calOffset = 0; diag.calRaw = undefined; say('rangeMsg', 'Calibration cleared.'); };
+
+// ---- Echogram (ring canvas, one row per chirp) ----
+const eg = $('eg'), g2 = eg.getContext('2d'), ring = document.createElement('canvas'), rg = ring.getContext('2d');
+let ringRow = 0, rowImg = null, colMap = null;
+function egClear() {
+  const d = devicePixelRatio || 1;
+  eg.width = Math.max(1, eg.clientWidth * d | 0); eg.height = Math.max(1, eg.clientHeight * d | 0);
+  ring.width = Math.min(eg.width, 600); ring.height = 150; ringRow = 0;
+  rg.fillStyle = '#021614'; rg.fillRect(0, 0, ring.width, ring.height);
+  rowImg = rg.createImageData(ring.width, 1); colMap = null;
+  g2.fillStyle = '#021614'; g2.fillRect(0, 0, eg.width, eg.height);
+}
+function drawAxis() { $('axis').innerHTML = [0, 1, 2, 3, 4, 5].map(m => `<span>${m} m</span>`).join(''); }
+function color(v) {
+  const t = Math.max(0, Math.min(1, v));
+  if (t < .5) { const k = t * 2; return [2 + 20 * k, 22 + 150 * k, 20 + 140 * k]; }
+  const k = (t - .5) * 2; return [22 + 233 * k, 172 - 65 * k, 160 - 86 * k];
+}
+function drawRow(r) {
+  if (!rowImg) return;
+  const W = ring.width, data = rowImg.data, motion = $('view').value === 'motion';
+  const arr = motion ? ranger.mm : ranger.ps;
+  if (!colMap) { colMap = new Int32Array(W + 1); for (let x = 0; x <= W; x++) colMap[x] = Math.max(0, Math.round(ranger.binOf(x / W * 5) - ranger.binOf(0) + r.off)); }
+  let floor = r.floorDb;
+  if (motion) { let s = 0, n = 0; for (let j = r.jStart; j < r.jEnd; j++) { s += arr[j]; n++; } floor = 10 * Math.log10(s / n + 1e-30); }
+  for (let x = 0; x < W; x++) {
+    let m = 0; const a = colMap[x], b = Math.min(ranger.M - 1, Math.max(a, colMap[x + 1] - 1));
+    for (let j = a; j <= b; j++) if (arr[j] > m) m = arr[j];
+    const [cr, cg, cb] = color((10 * Math.log10(m + 1e-30) - floor) / (motion ? 25 : 40));
+    data[x * 4] = cr; data[x * 4 + 1] = cg; data[x * 4 + 2] = cb; data[x * 4 + 3] = 255;
+  }
+  if (!motion) for (const h of r.hits) { const x = Math.round(h.R / 5 * W); if (x >= 0 && x < W) { data[x * 4] = data[x * 4 + 1] = data[x * 4 + 2] = 255; } }
+  rg.putImageData(rowImg, 0, ringRow);
+  // newest row at the top: draw rows [ringRow..0] then [H-1..ringRow+1]
+  const H = ring.height, EH = eg.height, rowPx = EH / H;
+  g2.imageSmoothingEnabled = false;
+  g2.drawImage(ring, 0, 0, W, ringRow + 1, 0, 0, eg.width, (ringRow + 1) * rowPx);
+  if (ringRow + 1 < H) g2.drawImage(ring, 0, ringRow + 1, W, H - ringRow - 1, 0, (ringRow + 1) * rowPx, eg.width, (H - ringRow - 1) * rowPx);
+  ringRow = (ringRow + 1) % H;
+}
+
+// ---- Report and recording ----
+$('rec').onclick = () => { recording = []; recording.need = Math.round(10 * fs); $('rec').disabled = true; say('repMsg', 'Recording 10 s of whatever is running (sweep or chirps)…'); };
+function finishRec() {
+  const frames = recording; recording = null;
+  const n = frames.reduce((s, f) => s + f.length, 0), x = new Float32Array(n); let o = 0;
+  for (const f of frames) { x.set(f, o); o += f.length; }
+  const blob = new Blob([D.wav(x, fs)], { type: 'audio/wav' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `probe-${mode}-${band.f1}-${band.f2}-${fs}.wav`; a.click();
+  $('rec').disabled = !running; say('repMsg', 'Saved the WAV. You can send it to me along with the report.');
+}
+function report() {
+  const L = [];
+  L.push('SONAR PROBE REPORT ' + new Date().toISOString());
+  L.push('UA: ' + (diag.ua || navigator.userAgent));
+  L.push(`fs=${diag.fs} base=${diag.base} out=${diag.out} session=${diag.session}`);
+  L.push(`EC requested=${diag.ecReq} got ec=${diag.ec} ns=${diag.ns} agc=${diag.agc} mic="${diag.mic}"`);
+  L.push(`level=${$('vol').value}% temp=${$('temp').value}C frames=${frameCount} noInput=${noInput}`);
+  if (sweepRes) {
+    L.push('SWEEP f:snr(tone dBFS)');
+    L.push(sweepRes.map(r => `${(r.f / 1000).toFixed(2)}:${r.snr.toFixed(0)}(${r.toneDb.toFixed(0)})`).join(' '));
+    L.push('band=' + (sweepBand ? `${sweepBand.f1}-${sweepBand.f2} ref=${sweepBand.refSnr.toFixed(0)}` : 'none'));
+  } else L.push('SWEEP not run');
+  if (ranger) {
+    L.push(`RANGING band=${band.f1}-${band.f2} locked=${ranger.tau !== null} lockRatioDb=${diag.lockRatioDb?.toFixed(1)} ioDelaySamples=${diag.ioDelay} dropped=${ranger.dropped} cal=${calOffset.toFixed(3)} calRaw=${diag.calRaw?.toFixed(3)}`);
+    if (lastRes) L.push(`last: direct=${lastRes.directDb.toFixed(1)}dB floor=${lastRes.floorDb.toFixed(1)}dB jitter=${lastRes.jitter?.toFixed(3)} hits=` + lastRes.hits.map(h => `${h.R.toFixed(2)}m/${h.snrDb.toFixed(0)}dB`).join(','));
+    L.push('history(near,strong,n,direct,jit): ' + rangeLog.slice(-40).map(e => `${e.near?.toFixed(2) ?? '-'},${e.strong?.toFixed(2) ?? '-'},${e.n},${e.direct.toFixed(0)},${e.jit?.toFixed(2) ?? '-'}`).join(' | '));
+  } else L.push('RANGING not run');
+  return L.join('\n');
+}
+$('copy').onclick = async () => {
+  const t = report(); $('rep').textContent = t; $('rep').hidden = false;
+  try { await navigator.clipboard.writeText(t); say('repMsg', 'Copied. Paste it to me with your iPhone model.'); }
+  catch (e) { say('repMsg', 'Copy was blocked. Select the text below and copy it by hand.'); }
+};
+drawAxis(); egClear(); drawSweep();
+addEventListener('resize', () => { drawSweep(); });
+</script>
+</body>
+</html>
